@@ -1,0 +1,301 @@
+'use strict';
+/*
+ * Logic tests for Flip Lanes. Run with: node tests/logic.test.js
+ * No browser needed. Covers collision, scoring, difficulty ramp,
+ * save/load with failing storage, restart reset, layout and streaks.
+ */
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const L = require(path.join(__dirname, '..', 'js', 'logic.js'));
+const C = L.CONFIG;
+
+const tests = [];
+function test(name, fn) {
+  tests.push({ name, fn });
+}
+
+/* Deterministic random numbers (mulberry32). */
+function rngFrom(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* Storage that throws on every call, like a locked-down browser. */
+function failingStorage() {
+  return {
+    getItem() { throw new Error('blocked'); },
+    setItem() { throw new Error('blocked'); },
+    removeItem() { throw new Error('blocked'); }
+  };
+}
+
+/* In-memory storage that works. */
+function memoryStorage() {
+  const data = {};
+  return {
+    getItem(k) { return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
+    setItem(k, v) { data[k] = String(v); },
+    removeItem(k) { delete data[k]; }
+  };
+}
+
+/* Bot: flips only when the current lane has a hazard in its reaction window
+ * and the other lane does not. Used to check the generator is fair. */
+function botFlip(s) {
+  const px = L.playerX(s);
+  const band = s.speed * C.DANGER_SEC;
+  const danger = (lane) => s.hazards.some((h) =>
+    h.lane === lane && h.x > px - C.SIZE && h.x - (px + C.SIZE) < band);
+  if (danger(s.lane) && !danger(1 - s.lane)) {
+    L.flip(s);
+  }
+}
+
+/* Run a bot for a number of seconds. Returns the state and arrival times. */
+function runBot(seed, seconds) {
+  const rng = rngFrom(seed);
+  const s = L.createState(960);
+  const px = L.playerX(s);
+  const arrivals = [];
+  const seen = new Set();
+  const dt = C.FIXED_STEP;
+  const steps = Math.round(seconds / dt);
+  for (let i = 0; i < steps && s.status === 'playing'; i += 1) {
+    botFlip(s);
+    L.step(s, dt, rng);
+    for (const h of s.hazards) {
+      if (!seen.has(h.id) && h.x <= px + C.SIZE) {
+        seen.add(h.id);
+        arrivals.push(s.t);
+      }
+    }
+  }
+  return { s, arrivals };
+}
+
+/* ---------- tests ---------- */
+
+test('layout fits a 360px wide phone in portrait and landscape', () => {
+  const p = L.layoutFor(360, 640);
+  assert.ok(p.cssW <= 360 && p.cssH <= 640, 'portrait 360x640 must fit');
+  const l = L.layoutFor(640, 360);
+  assert.ok(l.cssW <= 640 && l.cssH <= 360, 'landscape 640x360 must fit');
+  assert.ok(p.W >= 300, 'portrait world is not too narrow');
+});
+
+test('16:9 screen gives a 960 by 540 world', () => {
+  const lay = L.layoutFor(1280, 720);
+  assert.equal(lay.W, 960);
+  assert.equal(lay.H, 540);
+  assert.equal(lay.cssW, 1280);
+  assert.equal(lay.cssH, 720);
+});
+
+test('world width is clamped for extreme shapes', () => {
+  assert.equal(L.worldWidthFor(100, 1000), Math.round(C.WORLD_H * C.MIN_ASPECT));
+  assert.equal(L.worldWidthFor(5000, 300), Math.round(C.WORLD_H * C.MAX_ASPECT));
+});
+
+test('flip switches lane and counts flips', () => {
+  const s = L.createState(960);
+  assert.equal(s.lane, 0);
+  assert.equal(L.flip(s), true);
+  assert.equal(s.lane, 1);
+  assert.equal(s.flips, 1);
+  L.flip(s);
+  assert.equal(s.lane, 0);
+});
+
+test('flip does nothing after death', () => {
+  const s = L.createState(960);
+  s.status = 'dead';
+  assert.equal(L.flip(s), false);
+  assert.equal(s.lane, 0);
+});
+
+test('collision only happens in the same lane', () => {
+  const s = L.createState(960);
+  const px = L.playerX(s);
+  s.hazards.push({ id: 1, lane: 1, x: px, passed: false });
+  const events = L.step(s, 0.0001, () => 0.5);
+  assert.deepEqual(events, [], 'other lane must not kill or score yet');
+  assert.equal(s.status, 'playing', 'other lane must not kill');
+
+  const t = L.createState(960);
+  t.hazards.push({ id: 2, lane: 0, x: L.playerX(t), passed: false });
+  L.step(t, 0.0001, () => 0.5);
+  assert.equal(t.status, 'dead', 'same lane must kill');
+  assert.equal(t.deathBy, 2);
+});
+
+test('a dodged hazard scores once', () => {
+  const s = L.createState(960);
+  const px = L.playerX(s);
+  s.hazards.push({ id: 1, lane: 1, x: px - C.SIZE - 5, passed: false });
+  let passes = 0;
+  for (let i = 0; i < 120; i += 1) {
+    passes += L.step(s, C.FIXED_STEP, () => 0.5).filter((e) => e === 'pass').length;
+  }
+  assert.equal(passes, 1);
+  assert.equal(s.passed, 1);
+});
+
+test('speed ramps in tiers and stops at the cap', () => {
+  assert.equal(L.speedFor(0), C.BASE_SPEED);
+  assert.equal(L.speedFor(C.SPEED_TIER_EVERY - 1), C.BASE_SPEED);
+  assert.ok(L.speedFor(C.SPEED_TIER_EVERY) > C.BASE_SPEED);
+  assert.equal(L.speedFor(100000), C.MAX_SPEED);
+  let prev = 0;
+  for (let n = 0; n < 400; n += 1) {
+    const v = L.speedFor(n);
+    assert.ok(v >= prev, 'speed never goes down');
+    prev = v;
+  }
+});
+
+test('gaps shrink with tiers but never below the floor', () => {
+  const r = () => 0;
+  assert.ok(L.gapSecFor(0, r) >= C.GAP_MIN_SEC - 1e-9);
+  assert.ok(L.gapSecFor(500, r) >= C.GAP_FLOOR_SEC - 1e-9);
+  assert.ok(L.gapSecFor(500, r) <= L.gapSecFor(0, r));
+});
+
+test('a player who never flips dies early', () => {
+  const rng = rngFrom(7);
+  const s = L.createState(960);
+  let t = 0;
+  while (s.status === 'playing' && t < 30) {
+    L.step(s, C.FIXED_STEP, rng);
+    t += C.FIXED_STEP;
+  }
+  // Lane 0 is blocked often enough that a frozen player cannot last long.
+  // This may take a few seconds, but it must end.
+  assert.equal(s.status, 'dead');
+});
+
+test('bot survives 90 seconds on 30 seeds (generator is fair)', () => {
+  for (let seed = 1; seed <= 30; seed += 1) {
+    const { s } = runBot(seed * 97, 90);
+    assert.equal(s.status, 'playing', `bot died on seed ${seed * 97} after ${s.passed} dodges`);
+    assert.ok(s.passed >= 60, `bot should dodge many hazards, got ${s.passed}`);
+  }
+});
+
+test('consecutive hazards arrive at least 0.5 s apart (always dodgeable)', () => {
+  for (let seed = 1; seed <= 10; seed += 1) {
+    const { arrivals } = runBot(seed * 31, 90);
+    for (let i = 1; i < arrivals.length; i += 1) {
+      const gap = arrivals[i] - arrivals[i - 1];
+      assert.ok(gap >= 0.5, `gap ${gap.toFixed(3)} too short on seed ${seed}`);
+    }
+  }
+});
+
+test('first hazard waits for the quiet start', () => {
+  const s = L.createState(960);
+  const rng = rngFrom(3);
+  let t = 0;
+  while (s.hazards.length === 0 && t < 5) {
+    L.step(s, C.FIXED_STEP, rng);
+    t += C.FIXED_STEP;
+  }
+  assert.ok(t >= C.FIRST_GAP_SEC - C.FIXED_STEP, 'first hazard should not come at once');
+});
+
+test('save and load work with working storage', () => {
+  const st = memoryStorage();
+  assert.equal(L.loadBest(st), 0);
+  assert.equal(L.saveBest(st, 12), 12);
+  assert.equal(L.loadBest(st), 12);
+  assert.equal(L.saveBest(st, 5), 12, 'a lower score never overwrites the best');
+});
+
+test('failing storage never throws and falls back to zero', () => {
+  const st = failingStorage();
+  assert.equal(L.loadBest(st), 0);
+  assert.equal(L.saveBest(st, 99), 99, 'session best still shows when the save fails');
+  assert.equal(L.loadBest(st), 0, 'nothing was stored');
+  assert.equal(L.writeJSON(st, 'k', 1), false);
+  assert.equal(L.readJSON(st, 'k', 'fallback'), 'fallback');
+  assert.equal(L.loadBest(null), 0);
+  assert.equal(L.saveBest(null, 4), 4, 'no storage at all still returns the session best');
+});
+
+test('corrupt stored values fall back safely', () => {
+  const st = memoryStorage();
+  st.setItem(C.BEST_KEY, '{not json');
+  assert.equal(L.loadBest(st), 0);
+  st.setItem(C.BEST_KEY, '"-5"');
+  assert.equal(L.loadBest(st), 0);
+  st.setItem(C.BEST_KEY, '7.9');
+  assert.equal(L.loadBest(st), 7);
+});
+
+test('restart gives a clean state', () => {
+  const s = L.createState(960);
+  s.passed = 40;
+  s.lane = 1;
+  s.status = 'dead';
+  s.hazards.push({ id: 9, lane: 0, x: 10, passed: false });
+  const fresh = L.createState(960);
+  assert.equal(fresh.status, 'playing');
+  assert.equal(fresh.passed, 0);
+  assert.equal(fresh.lane, 0);
+  assert.equal(fresh.hazards.length, 0);
+  assert.equal(fresh.spawnIn, C.FIRST_GAP_SEC);
+  assert.equal(fresh.deathBy, null);
+});
+
+test('daily streak counts consecutive days and resets after a gap', () => {
+  let r = L.nextStreak({ last: '', count: 0 }, '2026-12-30');
+  assert.equal(r.count, 1);
+  r = L.nextStreak(r, '2026-12-31');
+  assert.equal(r.count, 2, 'streak continues across the year-end boundary');
+  r = L.nextStreak(r, '2027-01-01');
+  assert.equal(r.count, 3, 'streak continues into the new year');
+  r = L.nextStreak(r, '2027-01-01');
+  assert.equal(r.count, 3, 'same day does not add twice');
+  r = L.nextStreak(r, '2027-01-05');
+  assert.equal(r.count, 1, 'a missed day resets the streak');
+});
+
+test('active streak is zero when the last play is older than yesterday', () => {
+  const rec = { last: '2026-12-15', count: 4 };
+  assert.equal(L.activeStreak(rec, '2026-12-17'), 0, 'two days ago is a broken streak');
+  assert.equal(L.activeStreak(rec, '2026-12-16'), 4, 'yesterday keeps the streak alive');
+  assert.equal(L.activeStreak({ last: '2026-12-17', count: 4 }, '2026-12-17'), 4);
+});
+
+test('settings default from the reduced-motion preference', () => {
+  const s = L.normalizeSettings(null, true);
+  assert.deepEqual(s, { sound: true, reducedMotion: true, highContrast: false });
+  const t = L.normalizeSettings({ sound: false, highContrast: true }, false);
+  assert.equal(t.sound, false);
+  assert.equal(t.highContrast, true);
+  assert.equal(t.reducedMotion, false);
+});
+
+/* ---------- runner ---------- */
+
+let failed = 0;
+for (const t of tests) {
+  try {
+    t.fn();
+    console.log('PASS  ' + t.name);
+  } catch (err) {
+    failed += 1;
+    console.log('FAIL  ' + t.name);
+    console.log('      ' + String(err && err.message ? err.message : err).split('\n')[0]);
+  }
+}
+console.log('');
+console.log(`${tests.length - failed} of ${tests.length} tests passed`);
+if (failed > 0) {
+  process.exitCode = 1;
+}
