@@ -274,7 +274,7 @@ test('active streak is zero when the last play is older than yesterday', () => {
 
 test('settings default from the reduced-motion preference', () => {
   const s = L.normalizeSettings(null, true);
-  assert.deepEqual(s, { sound: true, reducedMotion: true, highContrast: false, shake: true, fx: true });
+  assert.deepEqual(s, { sound: true, reducedMotion: true, highContrast: false, shake: true, fx: true, ghost: true });
   const t = L.normalizeSettings({ sound: false, highContrast: true }, false);
   assert.equal(t.sound, false);
   assert.equal(t.highContrast, true);
@@ -433,6 +433,75 @@ test('comfort settings: shake and sparks default on, and survive a stored file w
   const junk = L.normalizeSettings({ shake: 'yes', fx: 0 }, false);
   assert.equal(junk.shake, true, 'non-boolean values fall back to the default');
   assert.equal(junk.fx, true);
+});
+
+/* Same rule as botFlip, but it only says whether the bot wants to flip. */
+function botWantsFlip(s) {
+  const px = L.playerX(s);
+  const band = s.speed * C.DANGER_SEC;
+  const danger = (lane) => s.hazards.some((h) =>
+    h.lane === lane && h.x > px - C.SIZE && h.x - (px + C.SIZE) < band);
+  return danger(s.lane) && !danger(1 - s.lane);
+}
+
+/*
+ * Plays a seeded bot run with taps for 60 s, then stops tapping so the run ends
+ * in a death (a real saved ghost always ends in a death). Capped at 30 minutes.
+ */
+function recordedRun(seed) {
+  const rng = L.seedRng(seed);
+  const s = L.createState(960);
+  const cap = Math.round(1800 / C.FIXED_STEP);
+  const botSteps = Math.round(60 / C.FIXED_STEP);
+  for (let i = 0; i < cap && s.status === 'playing'; i += 1) {
+    if (i < botSteps && botWantsFlip(s)) {
+      L.tap(s);
+    }
+    L.step(s, C.FIXED_STEP, rng);
+  }
+  assert.equal(s.status, 'dead', `bot run on seed ${seed} should end in a death`);
+  return { seed, w: 960, taps: s.taps.slice(), score: L.scoreOf(s) };
+}
+
+test('ghost replay: the same seed and taps give the same score every time', () => {
+  for (const seed of [1, 7, 4242]) {
+    const rec = recordedRun(seed);
+    assert.ok(rec.taps.length > 5, 'the bot should tap several times');
+    const first = L.replayScore(rec);
+    const second = L.replayScore(rec);
+    assert.equal(first, second, 'two replays must match');
+    assert.equal(first, rec.score, `replay must match the live run on seed ${seed}`);
+  }
+});
+
+test('ghost is stored only when a replay reproduces the score', () => {
+  const rec = recordedRun(99);
+  const store = memoryStorage();
+  assert.equal(L.saveGhost(store, { ...rec, score: rec.score + 1 }), false, 'wrong score is refused');
+  assert.equal(L.readGhost(store), null);
+  assert.equal(L.saveGhost(store, rec), true);
+  const back = L.readGhost(store);
+  assert.deepEqual(back.taps, rec.taps);
+  assert.equal(back.seed, rec.seed);
+});
+
+test('ghost storage is capped and bad data is ignored', () => {
+  const rec = recordedRun(5);
+  const big = { ...rec, taps: new Array(C.GHOST_MAX_TAPS + 1).fill(0) };
+  assert.equal(L.saveGhost(memoryStorage(), big), false, 'too many taps is refused');
+  const store = memoryStorage();
+  store.setItem(C.GHOST_KEY, JSON.stringify({ score: 3, seed: 1, w: 960, taps: [5, 2] }));
+  assert.equal(L.readGhost(store), null, 'taps must not go backwards');
+  store.setItem(C.GHOST_KEY, 'not json');
+  assert.equal(L.readGhost(store), null);
+  assert.equal(L.readGhost(failingStorage()), null, 'failing storage reads as no ghost');
+  assert.equal(L.saveGhost(failingStorage(), rec), false, 'failing storage never throws');
+});
+
+test('ghost setting defaults to on and survives a stored file without it', () => {
+  assert.equal(L.normalizeSettings(null, false).ghost, true);
+  assert.equal(L.normalizeSettings({ sound: true }, false).ghost, true);
+  assert.equal(L.normalizeSettings({ ghost: false }, false).ghost, false);
 });
 
 /* ---------- runner ---------- */

@@ -176,6 +176,7 @@
     doc.getElementById('set-contrast').checked = settings.highContrast;
     doc.getElementById('set-shake').checked = settings.shake;
     doc.getElementById('set-fx').checked = settings.fx;
+    doc.getElementById('set-ghost').checked = settings.ghost;
     refreshMuteButton();
   }
 
@@ -218,12 +219,22 @@
   var dailyRun = false;
   var rng = Math.random;
   var dailyBest = 0;
+  var runSeed = 0;
+  var ghostReplay = null;
 
   function startRun(daily) {
     ensureAudio();
     dailyRun = daily === true;
-    rng = dailyRun ? L.seedRng(L.dailySeed(L.utcDayKey(new Date()))) : Math.random;
+    if (dailyRun) {
+      runSeed = L.dailySeed(L.utcDayKey(new Date()));
+    } else {
+      runSeed = Math.floor(Math.random() * 4294967296) >>> 0;
+    }
+    rng = L.seedRng(runSeed);
     state = L.createState(view.W);
+    // The ghost only plays on the same world width it was recorded on.
+    var gr = dailyRun || !settings.ghost ? null : L.readGhost(storage);
+    ghostReplay = gr && gr.w === view.W ? L.makeReplay(gr.seed, gr.w, gr.taps) : null;
     mode = 'playing';
     acc = 0;
     deathT = 0;
@@ -295,6 +306,8 @@
     newBest = lastScore > 0 && lastScore > before;
     if (dailyRun) {
       dailyBest = L.saveDaily(storage, L.utcDayKey(new Date()), lastScore);
+    } else if (newBest) {
+      L.saveGhost(storage, { score: lastScore, seed: runSeed, w: state.W, taps: state.taps });
     }
     playSound('death');
     if (!settings.reducedMotion && settings.shake) {
@@ -386,6 +399,9 @@
   /* ---------- rules step (fixed timestep) ---------- */
 
   function fixedUpdate(dt) {
+    if (ghostReplay) {
+      L.replayStep(ghostReplay, dt);
+    }
     var events = L.step(state, dt, rng);
     var i;
     for (i = 0; i < events.length; i += 1) {
@@ -460,6 +476,20 @@
       ctx.lineWidth = 2;
       ctx.stroke();
     }
+  }
+
+  /* Ghost: a dashed outline (shape, not colour) where the best run's player is. */
+  function drawGhost() {
+    if (!ghostReplay || !settings.ghost || ghostReplay.s.status !== 'playing') {
+      return;
+    }
+    ctx.save();
+    ctx.globalAlpha = settings.highContrast ? 0.6 : 0.3;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 5]);
+    ctx.strokeRect(playerX() - C.SIZE, laneY(ghostReplay.s.lane) - C.SIZE, C.SIZE * 2, C.SIZE * 2);
+    ctx.restore();
   }
 
   function drawPlayer() {
@@ -541,6 +571,7 @@
       for (i = 0; i < state.hazards.length; i += 1) {
         drawHazard(state.hazards[i]);
       }
+      drawGhost();
       drawPlayer();
     }
     drawParticles();
@@ -733,6 +764,10 @@
   });
   doc.getElementById('set-shake').addEventListener('change', function (e) {
     settings.shake = e.target.checked;
+    saveSettings();
+  });
+  doc.getElementById('set-ghost').addEventListener('change', function (e) {
+    settings.ghost = e.target.checked;
     saveSettings();
   });
   doc.getElementById('set-fx').addEventListener('change', function (e) {

@@ -38,7 +38,10 @@
     BEST_KEY: 'flip-lanes.best',
     STREAK_KEY: 'flip-lanes.streak',
     SETTINGS_KEY: 'flip-lanes.settings',
-    DAILY_KEY: 'flip-lanes.daily'
+    DAILY_KEY: 'flip-lanes.daily',
+    GHOST_KEY: 'flip-lanes.ghost',
+    GHOST_MAX_TAPS: 600,     // a saved ghost keeps at most this many taps (about 10 minutes of tapping)
+    GHOST_MAX_TICKS: 216000  // replay stops after an hour of game time, a safety limit
   };
 
   function clamp(v, lo, hi) {
@@ -100,7 +103,9 @@
       mirrors: 0,
       deathBy: null,
       pending: 0,             // seconds a queued tap is still kept (0 = nothing queued)
-      nearMisses: 0           // close flips: each hazard counts once, adds 1 to the score
+      nearMisses: 0,          // close flips: each hazard counts once, adds 1 to the score
+      ticks: 0,               // fixed steps taken so far (used to replay a run)
+      taps: []                // tick number of every accepted tap (the ghost log)
     };
   }
 
@@ -171,6 +176,7 @@
     if (!s || s.status !== 'playing') {
       return 'none';
     }
+    s.taps.push(s.ticks);
     if (!laneBlocked(s, 1 - s.lane)) {
       flip(s);
       s.pending = 0;
@@ -190,6 +196,7 @@
       return events;
     }
     rng = rng || Math.random;
+    s.ticks += 1;
     s.t += dt;
     s.speed = speedFor(s.passed);
     var i;
@@ -228,6 +235,79 @@
       return hz.x > -CONFIG.SIZE * 2;
     });
     return events;
+  }
+
+  /* ---------- ghost of the best run (replay of taps on the same seed) ---------- */
+
+  /*
+   * A replay starts from the same seed and world width, and applies each saved
+   * tap at the same tick. The rules are deterministic, so the replay is the same run.
+   */
+  function makeReplay(seed, worldW, taps) {
+    return { s: createState(worldW), rng: seedRng(seed), taps: taps, next: 0 };
+  }
+
+  function replayStep(r, dt) {
+    var s = r.s;
+    while (r.next < r.taps.length && r.taps[r.next] <= s.ticks) {
+      if (r.taps[r.next] === s.ticks) {
+        tap(s);
+      }
+      r.next += 1;
+    }
+    return step(s, dt, r.rng);
+  }
+
+  /* Plays a saved ghost to its end and returns the score it reaches. */
+  function replayScore(rec) {
+    var r = makeReplay(rec.seed, rec.w, rec.taps);
+    while (r.s.status === 'playing' && r.s.ticks < CONFIG.GHOST_MAX_TICKS) {
+      replayStep(r, CONFIG.FIXED_STEP);
+    }
+    return scoreOf(r.s);
+  }
+
+  function validGhost(rec) {
+    if (!rec || typeof rec !== 'object') {
+      return false;
+    }
+    if (typeof rec.score !== 'number' || !isFinite(rec.score) || rec.score < 0 || Math.floor(rec.score) !== rec.score) {
+      return false;
+    }
+    if (typeof rec.seed !== 'number' || Math.floor(rec.seed) !== rec.seed || rec.seed < 0 || rec.seed > 4294967295) {
+      return false;
+    }
+    if (typeof rec.w !== 'number' || !isFinite(rec.w) || rec.w <= 0) {
+      return false;
+    }
+    if (!Array.isArray(rec.taps) || rec.taps.length > CONFIG.GHOST_MAX_TAPS) {
+      return false;
+    }
+    var i;
+    for (i = 0; i < rec.taps.length; i += 1) {
+      var t = rec.taps[i];
+      if (typeof t !== 'number' || Math.floor(t) !== t || t < 0 || (i > 0 && t < rec.taps[i - 1])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /* Returns the stored ghost, or null when there is none or it is not valid. */
+  function readGhost(storage) {
+    var v = readJSON(storage, CONFIG.GHOST_KEY, null);
+    return validGhost(v) ? v : null;
+  }
+
+  /*
+   * Saves a finished run as the ghost, but only after a replay reproduces its
+   * score exactly. Returns true when saved. Never throws.
+   */
+  function saveGhost(storage, rec) {
+    if (!validGhost(rec) || replayScore(rec) !== rec.score) {
+      return false;
+    }
+    return writeJSON(storage, CONFIG.GHOST_KEY, { score: rec.score, seed: rec.seed, w: rec.w, taps: rec.taps });
   }
 
   /* ---------- storage (always safe: storage may be null or throw) ---------- */
@@ -383,6 +463,7 @@
       reducedMotion: typeof obj.reducedMotion === 'boolean' ? obj.reducedMotion : !!prefersReducedMotion,
       highContrast: typeof obj.highContrast === 'boolean' ? obj.highContrast : false,
       shake: typeof obj.shake === 'boolean' ? obj.shake : true,   // screen shake on death
+      ghost: typeof obj.ghost === 'boolean' ? obj.ghost : true,   // faint outline of the best run
       fx: typeof obj.fx === 'boolean' ? obj.fx : true             // sparks and white flash
     };
   }
@@ -405,6 +486,11 @@
     writeJSON: writeJSON,
     loadBest: loadBest,
     seedRng: seedRng,
+    makeReplay: makeReplay,
+    replayStep: replayStep,
+    replayScore: replayScore,
+    readGhost: readGhost,
+    saveGhost: saveGhost,
     hashString: hashString,
     utcDayKey: utcDayKey,
     dailySeed: dailySeed,
