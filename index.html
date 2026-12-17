@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Flip Lanes: a one-tap mirror runner. Free, no sign up, plays in your browser.">
+<meta name="theme-color" content="#0b0f1e">
+<link rel="icon" href="data:,">
+<title>Flip Lanes</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f1e;--ink:#f4f6ff;--muted:#c3cbe6;--panel:#151b35;--line:#4a5684;--cyan:#4fd8ff;--orange:#ff9d4d}
+body.hc{--bg:#000;--ink:#fff;--muted:#fff;--panel:#000;--line:#fff;--cyan:#ffff00;--orange:#ffffff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none;background:var(--bg)}
+#view{display:block;background:var(--bg)}
+.hidden{display:none !important}
+#hud{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));pointer-events:none}
+#hud .grow{flex:1}
+#score{font-size:28px;font-weight:800;font-variant-numeric:tabular-nums;text-shadow:0 2px 0 #000}
+#hud-best{font-size:15px;color:var(--muted)}
+.btn{min-height:48px;min-width:48px;padding:0 18px;font:inherit;font-weight:700;font-size:17px;border-radius:12px;border:2px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;pointer-events:auto}
+.btn.primary{background:var(--cyan);color:#001018;border-color:transparent}
+.btn.small{font-size:15px;padding:0 12px}
+.btn:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));background:rgba(6,9,20,.82);text-align:center}
+.panel{display:flex;flex-direction:column;align-items:center;gap:14px;max-width:min(92vw,420px)}
+h1{margin:0;font-size:clamp(34px,9vw,56px);letter-spacing:.02em}
+h2{margin:0;font-size:clamp(26px,7vw,38px)}
+p{margin:0;color:var(--muted);font-size:16px;line-height:1.45}
+.big{font-size:20px;color:var(--ink);font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
+.legend{display:flex;gap:18px;justify-content:center;font-size:15px;color:var(--muted)}
+.legend span{display:flex;align-items:center;gap:8px}
+.ico{width:18px;height:18px;display:inline-block}
+.toggle{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;width:min(90vw,340px);font-size:17px;padding:6px 14px;border:2px solid var(--line);border-radius:12px;background:var(--panel)}
+.toggle input{width:26px;height:26px;margin:0}
+footer.links{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:center;margin-top:8px}
+footer.links a{color:var(--ink);font-size:15px;min-height:44px;display:inline-flex;align-items:center;padding:0 6px}
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="view" role="img" aria-label="Game area. Tap or press Space to switch lane."></canvas>
+
+  <div id="hud" class="hidden">
+    <span id="score" aria-live="off">0</span>
+    <span id="hud-best"></span>
+    <span class="grow"></span>
+    <button class="btn small" id="mute-btn" type="button" aria-pressed="false">Sound on</button>
+    <button class="btn small" id="pause-btn" type="button" aria-label="Pause">Pause</button>
+  </div>
+
+  <section id="screen-start" class="screen" aria-labelledby="start-title">
+    <div class="panel">
+      <h1 id="start-title">Flip Lanes</h1>
+      <p class="big">One tap switches lane. Dodge what comes.</p>
+      <div class="legend">
+        <span><svg class="ico" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#4fd8ff"/></svg>Round dot and spikes: top lane</span>
+        <span><svg class="ico" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="1" width="16" height="16" fill="#ff9d4d"/></svg>Square and diamonds: bottom lane</span>
+      </div>
+      <p id="start-streak"></p>
+      <p id="start-best"></p>
+      <div class="row">
+        <button class="btn primary" id="start-btn" type="button" data-primary>Start</button>
+        <button class="btn" id="settings-btn" type="button">Settings</button>
+      </div>
+      <p>Tap anywhere on this screen or press Space to start.</p>
+      <footer class="links">
+        <a href="terms.html">Terms and Conditions</a>
+        <a href="privacy.html">Privacy Policy</a>
+      </footer>
+    </div>
+  </section>
+
+  <section id="screen-pause" class="screen hidden" aria-labelledby="pause-title">
+    <div class="panel">
+      <h2 id="pause-title">Paused</h2>
+      <p>Press P or Esc to resume.</p>
+      <div class="row">
+        <button class="btn primary" id="resume-btn" type="button" data-primary>Resume</button>
+        <button class="btn" id="restart-btn" type="button">Restart</button>
+        <button class="btn" id="pause-menu-btn" type="button">Menu</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="screen-over" class="screen hidden" aria-labelledby="over-title">
+    <div class="panel">
+      <h2 id="over-title">Game over</h2>
+      <p class="big" id="over-score"></p>
+      <p id="over-best"></p>
+      <p id="over-note"></p>
+      <div class="row">
+        <button class="btn primary" id="retry-btn" type="button" data-primary>Retry</button>
+        <button class="btn" id="over-menu-btn" type="button">Menu</button>
+      </div>
+      <p>Tap or press Space to retry at once.</p>
+    </div>
+  </section>
+
+  <section id="screen-settings" class="screen hidden" aria-labelledby="settings-title">
+    <div class="panel">
+      <h2 id="settings-title">Settings</h2>
+      <label class="toggle"><span>Sound</span><input type="checkbox" id="set-sound"></label>
+      <label class="toggle"><span>Reduce motion</span><input type="checkbox" id="set-motion"></label>
+      <label class="toggle"><span>High contrast</span><input type="checkbox" id="set-contrast"></label>
+      <div class="row"><button class="btn primary" id="settings-back" type="button" data-primary>Back</button></div>
+    </div>
+  </section>
+
+  <section id="screen-error" class="screen hidden" aria-labelledby="error-title">
+    <div class="panel">
+      <h2 id="error-title">Something went wrong</h2>
+      <p>Please reload the page to keep playing.</p>
+      <div class="row"><button class="btn primary" id="reload-btn" type="button" data-primary>Reload</button></div>
+    </div>
+  </section>
+</main>
+
+<script src="js/platform.js"></script>
+<script src="js/logic.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

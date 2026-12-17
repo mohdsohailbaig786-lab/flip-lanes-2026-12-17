@@ -1,0 +1,293 @@
+/*
+ * Flip Lanes - pure game logic.
+ * No DOM, no canvas, no network. Storage is passed in, so tests can use a fake.
+ * Works in the browser (window.FlipLanesLogic) and in Node (module.exports).
+ */
+(function (root, factory) {
+  var api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  }
+  root.FlipLanesLogic = api;
+}(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var CONFIG = {
+    WORLD_H: 540,            // world height in units; width follows the screen shape
+    MIN_ASPECT: 0.56,        // narrowest world (portrait phones)
+    MAX_ASPECT: 2.0,         // widest world (very wide screens)
+    PLAYER_X_FRAC: 0.2,      // player sits at 20% of world width
+    SIZE: 34,                // hazard and player box size (units)
+    LANE_Y_FRAC: [0.36, 0.64],
+    BASE_SPEED: 260,         // units per second at the start
+    MAX_SPEED: 520,
+    SPEED_TIER_EVERY: 12,    // speed goes up one tier every 12 dodged hazards
+    SPEED_TIER_STEP: 0.07,   // +7% per tier
+    FIRST_GAP_SEC: 1.0,      // quiet time before the first hazard
+    MIRROR_AFTER: 3,         // mirror pattern starts after 3 dodges
+    MIRROR_CHANCE: 0.3,
+    MIRROR_DELAY_SEC: 0.6,   // the reflected hazard arrives this much later, in the other lane
+    GAP_MIN_SEC: 0.8,
+    GAP_FLOOR_SEC: 0.6,      // gaps never get shorter than this
+    GAP_RANGE_SEC: 0.4,
+    DANGER_SEC: 0.12,        // reaction window used by tests and the bot
+    FIXED_STEP: 1 / 60,      // fixed timestep for game logic
+    MAX_FRAME_SEC: 0.25,     // frame time cap so a slow tab cannot explode the loop
+    BEST_KEY: 'flip-lanes.best',
+    STREAK_KEY: 'flip-lanes.streak',
+    SETTINGS_KEY: 'flip-lanes.settings'
+  };
+
+  function clamp(v, lo, hi) {
+    return Math.min(hi, Math.max(lo, v));
+  }
+
+  /* ---------- layout ---------- */
+
+  function worldWidthFor(viewW, viewH) {
+    var aspect = viewH > 0 ? viewW / viewH : 16 / 9;
+    aspect = clamp(aspect, CONFIG.MIN_ASPECT, CONFIG.MAX_ASPECT);
+    return Math.round(CONFIG.WORLD_H * aspect);
+  }
+
+  function layoutFor(viewW, viewH) {
+    var W = worldWidthFor(viewW, viewH);
+    var H = CONFIG.WORLD_H;
+    var scale = Math.min(viewW / W, viewH / H);
+    return {
+      W: W,
+      H: H,
+      scale: scale,
+      cssW: Math.floor(W * scale),
+      cssH: Math.floor(H * scale)
+    };
+  }
+
+  /* ---------- difficulty ---------- */
+
+  function speedFor(passed) {
+    var tier = Math.floor(passed / CONFIG.SPEED_TIER_EVERY);
+    return Math.min(CONFIG.MAX_SPEED, CONFIG.BASE_SPEED * (1 + CONFIG.SPEED_TIER_STEP * tier));
+  }
+
+  function gapSecFor(passed, rng) {
+    var tier = Math.floor(passed / CONFIG.SPEED_TIER_EVERY);
+    var lo = Math.max(CONFIG.GAP_FLOOR_SEC, CONFIG.GAP_MIN_SEC - 0.02 * tier);
+    return lo + rng() * CONFIG.GAP_RANGE_SEC;
+  }
+
+  /* ---------- run state ---------- */
+
+  function playerX(s) {
+    return s.W * CONFIG.PLAYER_X_FRAC;
+  }
+
+  function createState(worldW) {
+    return {
+      W: worldW,
+      t: 0,
+      status: 'playing',      // 'playing' or 'dead'
+      lane: 0,                // 0 = top, 1 = bottom
+      passed: 0,              // hazards dodged = score
+      flips: 0,
+      hazards: [],
+      spawnIn: CONFIG.FIRST_GAP_SEC,
+      nextId: 1,
+      speed: CONFIG.BASE_SPEED,
+      mirrors: 0,
+      deathBy: null
+    };
+  }
+
+  function flip(s) {
+    if (!s || s.status !== 'playing') {
+      return false;
+    }
+    s.lane = s.lane === 0 ? 1 : 0;
+    s.flips += 1;
+    return true;
+  }
+
+  function makeHazard(s, lane, x) {
+    return { id: s.nextId++, lane: lane, x: x, passed: false };
+  }
+
+  function spawnGroup(s, rng) {
+    var x0 = s.W + CONFIG.SIZE;
+    var lane = rng() < 0.5 ? 0 : 1;
+    s.hazards.push(makeHazard(s, lane, x0));
+    if (s.passed >= CONFIG.MIRROR_AFTER && rng() < CONFIG.MIRROR_CHANCE) {
+      // Reflected hazard: same shape of pattern, other lane, a short beat later.
+      s.hazards.push(makeHazard(s, 1 - lane, x0 + s.speed * CONFIG.MIRROR_DELAY_SEC));
+      s.mirrors += 1;
+      s.spawnIn = CONFIG.MIRROR_DELAY_SEC + gapSecFor(s.passed, rng);
+    } else {
+      s.spawnIn = gapSecFor(s.passed, rng);
+    }
+  }
+
+  /*
+   * Advance the run by dt seconds. Returns an array of events:
+   * 'pass' (a hazard was dodged) and 'death' (player hit a hazard).
+   */
+  function step(s, dt, rng) {
+    var events = [];
+    if (!s || s.status !== 'playing') {
+      return events;
+    }
+    rng = rng || Math.random;
+    s.t += dt;
+    s.speed = speedFor(s.passed);
+    var i;
+    for (i = 0; i < s.hazards.length; i += 1) {
+      s.hazards[i].x -= s.speed * dt;
+    }
+    s.spawnIn -= dt;
+    if (s.spawnIn <= 0) {
+      spawnGroup(s, rng);
+    }
+    var px = playerX(s);
+    for (i = 0; i < s.hazards.length; i += 1) {
+      var h = s.hazards[i];
+      if (!h.passed && h.x < px - CONFIG.SIZE) {
+        h.passed = true;
+        s.passed += 1;
+        events.push('pass');
+      }
+      if (h.lane === s.lane && Math.abs(h.x - px) < CONFIG.SIZE) {
+        s.status = 'dead';
+        s.deathBy = h.id;
+        events.push('death');
+        break;
+      }
+    }
+    s.hazards = s.hazards.filter(function (hz) {
+      return hz.x > -CONFIG.SIZE * 2;
+    });
+    return events;
+  }
+
+  /* ---------- storage (always safe: storage may be null or throw) ---------- */
+
+  function readJSON(storage, key, fallback) {
+    try {
+      if (!storage) {
+        return fallback;
+      }
+      var raw = storage.getItem(key);
+      if (raw === null || raw === undefined) {
+        return fallback;
+      }
+      var v = JSON.parse(raw);
+      return v === null || v === undefined ? fallback : v;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function writeJSON(storage, key, value) {
+    try {
+      if (!storage) {
+        return false;
+      }
+      storage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function loadBest(storage) {
+    var v = readJSON(storage, CONFIG.BEST_KEY, 0);
+    return typeof v === 'number' && isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+  }
+
+  /* Returns the best score after the save. Never throws. */
+  function saveBest(storage, score) {
+    var current = loadBest(storage);
+    if (score > current) {
+      writeJSON(storage, CONFIG.BEST_KEY, score);
+      return score;
+    }
+    return current;
+  }
+
+  /* ---------- daily streak hook ---------- */
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function dayKey(date) {
+    return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+  }
+
+  function prevDayKey(key) {
+    var p = key.split('-');
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]) - 86400000);
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+  }
+
+  function normalizeStreak(rec) {
+    var last = rec && typeof rec.last === 'string' ? rec.last : '';
+    var count = rec && typeof rec.count === 'number' && rec.count > 0 ? Math.floor(rec.count) : 0;
+    return { last: last, count: count };
+  }
+
+  function nextStreak(rec, todayKey) {
+    var r = normalizeStreak(rec);
+    if (r.last === todayKey) {
+      return r;
+    }
+    if (r.last && r.last === prevDayKey(todayKey)) {
+      return { last: todayKey, count: r.count + 1 };
+    }
+    return { last: todayKey, count: 1 };
+  }
+
+  function activeStreak(rec, todayKey) {
+    var r = normalizeStreak(rec);
+    if (r.last === todayKey || (r.last && r.last === prevDayKey(todayKey))) {
+      return r.count;
+    }
+    return 0;
+  }
+
+  function readStreak(storage) {
+    return normalizeStreak(readJSON(storage, CONFIG.STREAK_KEY, null));
+  }
+
+  /* ---------- settings ---------- */
+
+  function normalizeSettings(obj, prefersReducedMotion) {
+    obj = obj || {};
+    return {
+      sound: typeof obj.sound === 'boolean' ? obj.sound : true,
+      reducedMotion: typeof obj.reducedMotion === 'boolean' ? obj.reducedMotion : !!prefersReducedMotion,
+      highContrast: typeof obj.highContrast === 'boolean' ? obj.highContrast : false
+    };
+  }
+
+  return {
+    CONFIG: CONFIG,
+    clamp: clamp,
+    worldWidthFor: worldWidthFor,
+    layoutFor: layoutFor,
+    speedFor: speedFor,
+    gapSecFor: gapSecFor,
+    playerX: playerX,
+    createState: createState,
+    flip: flip,
+    step: step,
+    readJSON: readJSON,
+    writeJSON: writeJSON,
+    loadBest: loadBest,
+    saveBest: saveBest,
+    dayKey: dayKey,
+    prevDayKey: prevDayKey,
+    nextStreak: nextStreak,
+    activeStreak: activeStreak,
+    readStreak: readStreak,
+    normalizeSettings: normalizeSettings
+  };
+}));
