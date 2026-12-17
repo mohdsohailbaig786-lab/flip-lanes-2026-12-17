@@ -37,7 +37,8 @@
     MAX_FRAME_SEC: 0.25,     // frame time cap so a slow tab cannot explode the loop
     BEST_KEY: 'flip-lanes.best',
     STREAK_KEY: 'flip-lanes.streak',
-    SETTINGS_KEY: 'flip-lanes.settings'
+    SETTINGS_KEY: 'flip-lanes.settings',
+    DAILY_KEY: 'flip-lanes.daily'
   };
 
   function clamp(v, lo, hi) {
@@ -274,6 +275,60 @@
     return current;
   }
 
+  /* ---------- seeded runs (daily challenge) ---------- */
+
+  /* mulberry32: small deterministic generator, returns floats in [0, 1). */
+  function seedRng(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* FNV-1a 32-bit hash of a string. */
+  function hashString(str) {
+    var h = 2166136261;
+    var i;
+    for (i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  /* UTC calendar day, so every player gets the same daily run on the same date. */
+  function utcDayKey(date) {
+    return date.getUTCFullYear() + '-' + pad2(date.getUTCMonth() + 1) + '-' + pad2(date.getUTCDate());
+  }
+
+  function dailySeed(key) {
+    return hashString('flip-lanes-daily-' + key);
+  }
+
+  /* Stored as {day, best} for today's daily run only. Bad data reads as empty. */
+  function readDaily(storage) {
+    var v = readJSON(storage, CONFIG.DAILY_KEY, null);
+    if (!v || typeof v.day !== 'string' || typeof v.best !== 'number' || !isFinite(v.best) || v.best < 0) {
+      return { day: '', best: 0 };
+    }
+    return { day: v.day, best: Math.floor(v.best) };
+  }
+
+  /* Returns the best daily score for dayKey after the save. Never throws. */
+  function saveDaily(storage, dayKey, score) {
+    var rec = readDaily(storage);
+    var best = rec.day === dayKey ? rec.best : 0;
+    if (score > best) {
+      best = score;
+      writeJSON(storage, CONFIG.DAILY_KEY, { day: dayKey, best: best });
+    }
+    return best;
+  }
+
   /* ---------- daily streak hook ---------- */
 
   function pad2(n) {
@@ -347,6 +402,12 @@
     readJSON: readJSON,
     writeJSON: writeJSON,
     loadBest: loadBest,
+    seedRng: seedRng,
+    hashString: hashString,
+    utcDayKey: utcDayKey,
+    dailySeed: dailySeed,
+    readDaily: readDaily,
+    saveDaily: saveDaily,
     saveBest: saveBest,
     dayKey: dayKey,
     prevDayKey: prevDayKey,

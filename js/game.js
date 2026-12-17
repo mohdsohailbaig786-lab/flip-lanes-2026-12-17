@@ -184,6 +184,10 @@
       ? 'Streak: ' + days + (days === 1 ? ' day' : ' days') + ' in a row'
       : 'Play today to start a streak.';
     doc.getElementById('start-best').textContent = 'Best score: ' + bestScore;
+    var daily = L.readDaily(storage);
+    var todayUtc = L.utcDayKey(new Date());
+    dailyBest = daily.day === todayUtc ? daily.best : 0;
+    doc.getElementById('start-daily').textContent = "Today's daily run best: " + dailyBest;
   }
 
   function goMenu() {
@@ -209,8 +213,14 @@
 
   /* ---------- run control ---------- */
 
-  function startRun() {
+  var dailyRun = false;
+  var rng = Math.random;
+  var dailyBest = 0;
+
+  function startRun(daily) {
     ensureAudio();
+    dailyRun = daily === true;
+    rng = dailyRun ? L.seedRng(L.dailySeed(L.utcDayKey(new Date()))) : Math.random;
     state = L.createState(view.W);
     mode = 'playing';
     acc = 0;
@@ -281,6 +291,9 @@
     var before = bestScore;
     bestScore = L.saveBest(storage, lastScore);
     newBest = lastScore > 0 && lastScore > before;
+    if (dailyRun) {
+      dailyBest = L.saveDaily(storage, L.utcDayKey(new Date()), lastScore);
+    }
     playSound('death');
     if (!settings.reducedMotion) {
       shake = 0.35;
@@ -295,7 +308,9 @@
     overT = 0;
     doc.getElementById('over-score').textContent = 'Score: ' + lastScore;
     doc.getElementById('over-best').textContent = 'Best score: ' + bestScore;
-    doc.getElementById('over-note').textContent = newBest ? 'New best score!' : '';
+    doc.getElementById('over-note').textContent = dailyRun
+      ? 'Daily run. Today\'s best: ' + dailyBest
+      : (newBest ? 'New best score!' : '');
     showScreen('over');
     if (newBest) {
       PF.happyTime();
@@ -304,7 +319,7 @@
 
   function retryIfReady() {
     if (mode === 'over' && overT >= RETRY_LOCK_SEC) {
-      startRun();
+      startRun(dailyRun);
     }
   }
 
@@ -366,7 +381,7 @@
   /* ---------- rules step (fixed timestep) ---------- */
 
   function fixedUpdate(dt) {
-    var events = L.step(state, dt, Math.random);
+    var events = L.step(state, dt, rng);
     var i;
     for (i = 0; i < events.length; i += 1) {
       if (events[i] === 'pass') {
@@ -656,13 +671,20 @@
     });
   }
 
-  on('start-btn', startRun);
+  on('start-btn', function () {
+    startRun(false);
+  });
+  on('daily-btn', function () {
+    startRun(true);
+  });
   on('settings-btn', function () {
     settingsReturn = 'menu';
     openSettings();
   });
   on('resume-btn', resumeGame);
-  on('restart-btn', startRun);
+  on('restart-btn', function () {
+    startRun(dailyRun);
+  });
   on('pause-menu-btn', goMenu);
   on('retry-btn', retryIfReady);
   on('over-menu-btn', goMenu);

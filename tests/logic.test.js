@@ -356,6 +356,69 @@ test('near miss count equals the number of close flips on fixed positions', () =
   assert.equal(s.nearMisses, 2, 'the 20 px one was never close, so no extra bonus');
 });
 
+/* Runs the bot on a seeded daily rng and records every hazard it sees. */
+function dailyFingerprint(dayKey, seconds) {
+  const rng = L.seedRng(L.dailySeed(dayKey));
+  const s = L.createState(960);
+  const seen = [];
+  const steps = Math.round(seconds / C.FIXED_STEP);
+  for (let i = 0; i < steps && s.status === 'playing'; i += 1) {
+    botFlip(s);
+    L.step(s, C.FIXED_STEP, rng);
+    for (const h of s.hazards) {
+      if (!seen.some((x) => x.id === h.id)) {
+        seen.push({ id: h.id, lane: h.lane, x: Math.round(h.x) });
+      }
+    }
+  }
+  return seen.slice(0, 200);
+}
+
+test('seeded rng matches the reference generator and stays in [0, 1)', () => {
+  const a = L.seedRng(12345);
+  const b = rngFrom(12345);
+  for (let i = 0; i < 1000; i += 1) {
+    const v = a();
+    assert.equal(v, b(), `value ${i} differs`);
+    assert.ok(v >= 0 && v < 1, `value ${v} out of range`);
+  }
+});
+
+test('same date gives the same first 200 hazards', () => {
+  const one = dailyFingerprint('2026-12-17', 120);
+  const two = dailyFingerprint('2026-12-17', 120);
+  assert.ok(one.length >= 50, `expected many hazards, got ${one.length}`);
+  assert.deepEqual(one, two);
+});
+
+test('a different date gives a different run', () => {
+  const today = dailyFingerprint('2026-12-17', 120);
+  const tomorrow = dailyFingerprint('2026-12-18', 120);
+  assert.notDeepEqual(today.map((h) => [h.lane, h.x]), tomorrow.map((h) => [h.lane, h.x]));
+});
+
+test('daily day key uses UTC, not local time', () => {
+  // 23:30 on Dec 17 in UTC-5 is 04:30 UTC on Dec 18.
+  assert.equal(L.utcDayKey(new Date('2026-12-17T23:30:00-05:00')), '2026-12-18');
+  assert.equal(L.utcDayKey(new Date('2026-12-17T12:00:00Z')), '2026-12-17');
+});
+
+test('daily best is kept per day and resets on a new day', () => {
+  const store = memoryStorage();
+  assert.equal(L.saveDaily(store, '2026-12-17', 7), 7);
+  assert.equal(L.saveDaily(store, '2026-12-17', 3), 7, 'a lower score does not replace the best');
+  assert.equal(L.saveDaily(store, '2026-12-18', 2), 2, 'a new day starts from zero');
+  assert.deepEqual(L.readDaily(store), { day: '2026-12-18', best: 2 });
+});
+
+test('daily run still works when storage fails or holds bad data', () => {
+  assert.equal(L.saveDaily(failingStorage(), '2026-12-17', 5), 5, 'returns the score and never throws');
+  const bad = memoryStorage();
+  bad.setItem(C.DAILY_KEY, '{"day": 5, "best": "x"}');
+  assert.deepEqual(L.readDaily(bad), { day: '', best: 0 });
+  assert.deepEqual(L.readDaily(failingStorage()), { day: '', best: 0 });
+});
+
 /* ---------- runner ---------- */
 
 let failed = 0;
