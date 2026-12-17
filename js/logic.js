@@ -381,7 +381,9 @@
     return {
       sound: typeof obj.sound === 'boolean' ? obj.sound : true,
       reducedMotion: typeof obj.reducedMotion === 'boolean' ? obj.reducedMotion : !!prefersReducedMotion,
-      highContrast: typeof obj.highContrast === 'boolean' ? obj.highContrast : false
+      highContrast: typeof obj.highContrast === 'boolean' ? obj.highContrast : false,
+      shake: typeof obj.shake === 'boolean' ? obj.shake : true,   // screen shake on death
+      fx: typeof obj.fx === 'boolean' ? obj.fx : true             // sparks and white flash
     };
   }
 

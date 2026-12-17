@@ -174,6 +174,8 @@
     doc.getElementById('set-sound').checked = settings.sound;
     doc.getElementById('set-motion').checked = settings.reducedMotion;
     doc.getElementById('set-contrast').checked = settings.highContrast;
+    doc.getElementById('set-shake').checked = settings.shake;
+    doc.getElementById('set-fx').checked = settings.fx;
     refreshMuteButton();
   }
 
@@ -295,10 +297,10 @@
       dailyBest = L.saveDaily(storage, L.utcDayKey(new Date()), lastScore);
     }
     playSound('death');
-    if (!settings.reducedMotion) {
+    if (!settings.reducedMotion && settings.shake) {
       shake = 0.35;
     }
-    flash = 0.12;
+    flash = settings.fx ? 0.12 : 0;
     burst(playerX(), laneY(state.lane), state.lane === 0 ? 'cyan' : 'orange', settings.reducedMotion ? 6 : 22);
     PF.gameplayStop();
   }
@@ -332,6 +334,9 @@
   function burst(x, y, colour, count) {
     var i;
     var speedMul = settings.reducedMotion ? 0.4 : 1;
+    if (!settings.fx) {
+      return;                          // sparks are optional; the score and text cues are not
+    }
     for (i = 0; i < count; i += 1) {
       var a = Math.random() * Math.PI * 2;
       var sp = (60 + Math.random() * 200) * speedMul;
@@ -521,7 +526,7 @@
     var H = view.H;
     var sx = 0;
     var sy = 0;
-    if (shake > 0 && !settings.reducedMotion) {
+    if (shake > 0 && !settings.reducedMotion && settings.shake) {
       var mag = shake * 14;
       sx = (Math.random() * 2 - 1) * mag;
       sy = (Math.random() * 2 - 1) * mag;
@@ -724,6 +729,14 @@
   });
   doc.getElementById('set-motion').addEventListener('change', function (e) {
     settings.reducedMotion = e.target.checked;
+    saveSettings();
+  });
+  doc.getElementById('set-shake').addEventListener('change', function (e) {
+    settings.shake = e.target.checked;
+    saveSettings();
+  });
+  doc.getElementById('set-fx').addEventListener('change', function (e) {
+    settings.fx = e.target.checked;
     saveSettings();
   });
   doc.getElementById('set-contrast').addEventListener('change', function (e) {

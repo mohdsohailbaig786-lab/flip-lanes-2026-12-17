@@ -274,7 +274,7 @@ test('active streak is zero when the last play is older than yesterday', () => {
 
 test('settings default from the reduced-motion preference', () => {
   const s = L.normalizeSettings(null, true);
-  assert.deepEqual(s, { sound: true, reducedMotion: true, highContrast: false });
+  assert.deepEqual(s, { sound: true, reducedMotion: true, highContrast: false, shake: true, fx: true });
   const t = L.normalizeSettings({ sound: false, highContrast: true }, false);
   assert.equal(t.sound, false);
   assert.equal(t.highContrast, true);
@@ -417,6 +417,22 @@ test('daily run still works when storage fails or holds bad data', () => {
   bad.setItem(C.DAILY_KEY, '{"day": 5, "best": "x"}');
   assert.deepEqual(L.readDaily(bad), { day: '', best: 0 });
   assert.deepEqual(L.readDaily(failingStorage()), { day: '', best: 0 });
+});
+
+test('comfort settings: shake and sparks default on, and survive a stored file without them', () => {
+  const plain = L.normalizeSettings(null, false);
+  assert.equal(plain.shake, true);
+  assert.equal(plain.fx, true);
+  const old = L.normalizeSettings({ sound: false, reducedMotion: true, highContrast: false }, false);
+  assert.equal(old.sound, false, 'old saved values are kept');
+  assert.equal(old.shake, true, 'missing field gets the default');
+  assert.equal(old.fx, true);
+  const off = L.normalizeSettings({ shake: false, fx: false }, false);
+  assert.equal(off.shake, false);
+  assert.equal(off.fx, false);
+  const junk = L.normalizeSettings({ shake: 'yes', fx: 0 }, false);
+  assert.equal(junk.shake, true, 'non-boolean values fall back to the default');
+  assert.equal(junk.fx, true);
 });
 
 /* ---------- runner ---------- */
