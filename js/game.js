@@ -105,6 +105,8 @@
     if (name === 'start') { tone(520, 0.12, 'triangle', 780); }
     if (name === 'near') { tone(1320, 0.07, 'triangle', 1760); }
     if (name === 'shield') { tone(660, 0.09, 'sine', 990); }
+    if (name === 'warn') { tone(440, 0.08, 'square', 440); }
+    if (name === 'phase') { tone(330, 0.16, 'sawtooth', 220); }
     if (name === 'absorb') { tone(220, 0.12, 'square', 140); }
   }
 
@@ -213,7 +215,16 @@
       shownScore = score;
       scoreEl.textContent = String(score);
     }
-    hudBest.textContent = 'Best ' + Math.max(bestScore, score) + (state.shields > 0 ? '  |  Shield ready' : '');
+    var extra = '';
+    if (state.shields > 0) {
+      extra += '  |  Shield ready';
+    }
+    if (state.phase === 'warn') {
+      extra += '  |  Mirror soon';
+    } else if (state.phase === 'on') {
+      extra += '  |  MIRROR ON';
+    }
+    hudBest.textContent = 'Best ' + Math.max(bestScore, score) + extra;
   }
 
   /* ---------- run control ---------- */
@@ -416,6 +427,11 @@
       } else if (events[i] === 'shield') {
         playSound('shield');
         popText('SHIELD READY', C.SIZE * 2.4, '#fff');
+      } else if (events[i] === 'phase_warn') {
+        playSound('warn');
+      } else if (events[i] === 'phase_on') {
+        playSound('phase');
+        popText('MIRROR', C.SIZE * 2.4, '#fff');
       } else if (events[i] === 'absorb') {
         playSound('absorb');
         burst(playerX(), laneY(state.lane), 'orange', settings.reducedMotion ? 4 : 12);
@@ -502,6 +518,24 @@
     ctx.lineWidth = 2;
     ctx.setLineDash([5, 5]);
     ctx.strokeRect(playerX() - C.SIZE, laneY(ghostReplay.s.lane) - C.SIZE, C.SIZE * 2, C.SIZE * 2);
+    ctx.restore();
+  }
+
+  /* Mirror phase: a striped band across the top with a word (shape and text, not colour alone). */
+  function drawPhaseBand(W) {
+    if (!state || state.phase !== 'on') {
+      return;
+    }
+    ctx.save();
+    ctx.fillStyle = '#fff';
+    ctx.globalAlpha = settings.highContrast ? 0.9 : 0.5;
+    var x;
+    for (x = 0; x < W; x += 24) {
+      ctx.fillRect(x, 0, 12, 8);
+    }
+    ctx.font = '700 12px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('MIRROR', 8, 22);
     ctx.restore();
   }
 
@@ -601,6 +635,7 @@
       drawGhost();
       drawPlayer();
       drawShield();
+      drawPhaseBand(W);
     }
     drawParticles();
     drawPops();

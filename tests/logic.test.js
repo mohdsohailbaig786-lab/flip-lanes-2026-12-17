@@ -542,6 +542,41 @@ test('without a shield the same hit is a death', () => {
   assert.ok(events.includes('death'));
 });
 
+test('mirror phase timing: warning, 5 s on, every 25 s from 25 s', () => {
+  assert.equal(L.phaseOf(10), 'off');
+  assert.equal(L.phaseOf(23.9), 'off');
+  assert.equal(L.phaseOf(24.2), 'warn');
+  assert.equal(L.phaseOf(25), 'on');
+  assert.equal(L.phaseOf(29.9), 'on');
+  assert.equal(L.phaseOf(30.5), 'off');
+  assert.equal(L.phaseOf(49.5), 'warn');
+  assert.equal(L.phaseOf(50), 'on');
+  assert.equal(L.phaseOf(55.5), 'off');
+});
+
+test('mirror phase flips the lane of new hazards, and only in the phase', () => {
+  const spawnLane = (t) => {
+    const s = L.createState(960);
+    s.t = t;
+    s.spawnIn = 0;
+    L.step(s, C.FIXED_STEP, () => 0.1);   // rng 0.1 would pick lane 0
+    assert.equal(s.hazards.length, 1, 'one hazard spawned');
+    return s.hazards[0].lane;
+  };
+  assert.equal(spawnLane(10), 0, 'outside the phase: lane 0');
+  assert.equal(spawnLane(26), 1, 'inside the phase: the other lane');
+});
+
+test('bot survives through several mirror phases on 20 seeds (fair with phases on)', () => {
+  for (let seed = 1; seed <= 20; seed += 1) {
+    const { s, arrivals } = runBot(seed * 53, 150);
+    assert.equal(s.status, 'playing', `bot died on seed ${seed * 53} after ${s.passed} dodges`);
+    for (let i = 1; i < arrivals.length; i += 1) {
+      assert.ok(arrivals[i] - arrivals[i - 1] >= 0.5, `short gap on seed ${seed * 53}`);
+    }
+  }
+});
+
 /* ---------- runner ---------- */
 
 let failed = 0;

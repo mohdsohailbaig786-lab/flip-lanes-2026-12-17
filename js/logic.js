@@ -43,7 +43,11 @@
     GHOST_MAX_TAPS: 600,     // a saved ghost keeps at most this many taps (about 10 minutes of tapping)
     GHOST_MAX_TICKS: 216000, // replay stops after an hour of game time, a safety limit
     SHIELD_EVERY: 10,        // one shield for every 10 dodges
-    MAX_SHIELDS: 1           // at most one shield is held at a time
+    MAX_SHIELDS: 1,          // at most one shield is held at a time
+    PHASE_START_SEC: 25,     // mirror phase: first one starts at 25 s
+    PHASE_LEN_SEC: 5,        // each mirror phase lasts 5 s
+    PHASE_EVERY_SEC: 25,     // and comes back every 25 s
+    PHASE_WARN_SEC: 1        // a 1 s warning comes before each phase
   };
 
   function clamp(v, lo, hi) {
@@ -107,6 +111,7 @@
       pending: 0,             // seconds a queued tap is still kept (0 = nothing queued)
       nearMisses: 0,          // close flips: each hazard counts once, adds 1 to the score
       shields: 0,             // shields held (absorbs one hit each)
+      phase: 'off',           // mirror phase: 'off', 'warn' or 'on'
       ticks: 0,               // fixed steps taken so far (used to replay a run)
       taps: []                // tick number of every accepted tap (the ghost log)
     };
@@ -156,9 +161,28 @@
     return { id: s.nextId++, lane: lane, x: x, passed: false };
   }
 
+  /* Mirror phase timing: 'warn' a second before, 'on' for 5 s, every 25 s from 25 s. */
+  function phaseOf(t) {
+    var rel = t - CONFIG.PHASE_START_SEC;
+    if (rel < 0) {
+      return t >= CONFIG.PHASE_START_SEC - CONFIG.PHASE_WARN_SEC ? 'warn' : 'off';
+    }
+    var m = rel % CONFIG.PHASE_EVERY_SEC;
+    if (m < CONFIG.PHASE_LEN_SEC) {
+      return 'on';
+    }
+    if (m >= CONFIG.PHASE_EVERY_SEC - CONFIG.PHASE_WARN_SEC) {
+      return 'warn';
+    }
+    return 'off';
+  }
+
   function spawnGroup(s, rng) {
     var x0 = s.W + CONFIG.SIZE;
     var lane = rng() < 0.5 ? 0 : 1;
+    if (s.phase === 'on') {
+      lane = 1 - lane;     // mirror phase: every new hazard comes in the other lane (same timing, same rng use)
+    }
     s.hazards.push(makeHazard(s, lane, x0));
     if (s.passed >= CONFIG.MIRROR_AFTER && rng() < CONFIG.MIRROR_CHANCE) {
       // Reflected hazard: same shape of pattern, other lane, a short beat later.
@@ -201,6 +225,15 @@
     rng = rng || Math.random;
     s.ticks += 1;
     s.t += dt;
+    var phase = phaseOf(s.t);
+    if (phase !== s.phase) {
+      if (phase === 'warn') {
+        events.push('phase_warn');
+      } else if (phase === 'on') {
+        events.push('phase_on');
+      }
+      s.phase = phase;
+    }
     s.speed = speedFor(s.passed);
     var i;
     for (i = 0; i < s.hazards.length; i += 1) {
@@ -503,6 +536,7 @@
     writeJSON: writeJSON,
     loadBest: loadBest,
     seedRng: seedRng,
+    phaseOf: phaseOf,
     makeReplay: makeReplay,
     replayStep: replayStep,
     replayScore: replayScore,
