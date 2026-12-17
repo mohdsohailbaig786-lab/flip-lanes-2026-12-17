@@ -31,6 +31,7 @@
     GAP_FLOOR_SEC: 0.6,      // gaps never get shorter than this
     GAP_RANGE_SEC: 0.4,
     DANGER_SEC: 0.12,        // reaction window used by tests and the bot
+    TAP_BUFFER_SEC: 0.12,    // an early tap into a blocked lane is kept this long (tuning guess, test 80 to 150 ms)
     FIXED_STEP: 1 / 60,      // fixed timestep for game logic
     MAX_FRAME_SEC: 0.25,     // frame time cap so a slow tab cannot explode the loop
     BEST_KEY: 'flip-lanes.best',
@@ -95,7 +96,8 @@
       nextId: 1,
       speed: CONFIG.BASE_SPEED,
       mirrors: 0,
-      deathBy: null
+      deathBy: null,
+      pending: 0              // seconds a queued tap is still kept (0 = nothing queued)
     };
   }
 
@@ -106,6 +108,14 @@
     s.lane = s.lane === 0 ? 1 : 0;
     s.flips += 1;
     return true;
+  }
+
+  /* True when a hazard in that lane overlaps the player right now (same test as collision). */
+  function laneBlocked(s, lane) {
+    var px = playerX(s);
+    return s.hazards.some(function (h) {
+      return h.lane === lane && Math.abs(h.x - px) < CONFIG.SIZE;
+    });
   }
 
   function makeHazard(s, lane, x) {
@@ -127,6 +137,24 @@
   }
 
   /*
+   * One tap from the player. Returns 'flip' (lane changed now), 'queued'
+   * (the other lane is blocked: the tap is kept for TAP_BUFFER_SEC) or 'none'.
+   * Only one tap is ever kept; a second tap just restarts the same window.
+   */
+  function tap(s) {
+    if (!s || s.status !== 'playing') {
+      return 'none';
+    }
+    if (!laneBlocked(s, 1 - s.lane)) {
+      flip(s);
+      s.pending = 0;
+      return 'flip';
+    }
+    s.pending = CONFIG.TAP_BUFFER_SEC;
+    return 'queued';
+  }
+
+  /*
    * Advance the run by dt seconds. Returns an array of events:
    * 'pass' (a hazard was dodged) and 'death' (player hit a hazard).
    */
@@ -145,6 +173,16 @@
     s.spawnIn -= dt;
     if (s.spawnIn <= 0) {
       spawnGroup(s, rng);
+    }
+    if (s.pending > 0) {
+      // A kept tap flips as soon as the other lane is clear, before the collision check.
+      if (!laneBlocked(s, 1 - s.lane)) {
+        s.lane = 1 - s.lane;
+        s.flips += 1;
+        s.pending = 0;
+      } else {
+        s.pending = Math.max(0, s.pending - dt);
+      }
     }
     var px = playerX(s);
     for (i = 0; i < s.hazards.length; i += 1) {
@@ -278,6 +316,8 @@
     playerX: playerX,
     createState: createState,
     flip: flip,
+    tap: tap,
+    laneBlocked: laneBlocked,
     step: step,
     readJSON: readJSON,
     writeJSON: writeJSON,

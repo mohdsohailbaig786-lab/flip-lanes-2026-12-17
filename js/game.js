@@ -252,7 +252,7 @@
     if (mode !== 'playing' || !state) {
       return;
     }
-    if (L.flip(state)) {
+    if (L.tap(state) === 'flip') {
       playSound('flip');
       burst(playerX(), laneY(state.lane) , state.lane === 0 ? 'cyan' : 'orange', settings.reducedMotion ? 3 : 8);
     }

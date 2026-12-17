@@ -12,7 +12,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
-const LIMIT_BYTES = 300 * 1024;
+const LIMIT_BYTES = 150 * 1024;
 let problems = 0;
 
 function fail(msg) {
@@ -62,9 +62,9 @@ for (const f of firstLoad) {
 }
 console.log('size  TOTAL first load  ' + kb(total) + '  (limit ' + kb(LIMIT_BYTES) + ')');
 if (total < LIMIT_BYTES) {
-  ok('first load under 300 KB');
+  ok('first load under 150 KB');
 } else {
-  fail('first load is over 300 KB');
+  fail('first load is over 150 KB');
 }
 
 /* 3. No external requests */

@@ -281,6 +281,50 @@ test('settings default from the reduced-motion preference', () => {
   assert.equal(t.reducedMotion, false);
 });
 
+test('tap buffer: a tap just before the other lane clears is kept, an early one is dropped', () => {
+  const make = () => {
+    const s = L.createState(960);
+    // Hazard in lane 1 overlaps the player, so a flip into lane 1 is blocked.
+    s.hazards.push({ id: 1, lane: 1, x: L.playerX(s) + C.SIZE - 1, passed: false });
+    return s;
+  };
+  const blocked = (s, lane) => s.hazards.some((h) => h.lane === lane && Math.abs(h.x - L.playerX(s)) < C.SIZE);
+  // Find the step at which lane 1 becomes clear.
+  const probe = make();
+  let clearStep = -1;
+  for (let k = 0; k < 300; k += 1) {
+    if (!blocked(probe, 1)) { clearStep = k; break; }
+    L.step(probe, C.FIXED_STEP, () => 0.5);
+  }
+  assert.ok(clearStep > 0, 'lane 1 should be blocked at first');
+  // Tap m steps before the clear step (m = 0 means exactly at the clear step).
+  const run = (m) => {
+    const s = make();
+    for (let k = 0; k <= clearStep + 2; k += 1) {
+      if (k === clearStep - m) {
+        L.tap(s);
+      }
+      L.step(s, C.FIXED_STEP, () => 0.5);
+    }
+    return { flips: s.flips, status: s.status };
+  };
+  assert.equal(run(0).flips, 1, 'a tap into a clear lane flips at once');
+  assert.equal(run(2).flips, 1, 'a tap 2 steps early is kept');
+  assert.equal(run(5).flips, 1, 'a tap 5 steps (83 ms) early is kept');
+  assert.equal(run(12).flips, 0, 'a tap 12 steps (200 ms) early is dropped');
+  assert.equal(run(12).status, 'playing', 'a dropped tap does not kill the player');
+});
+
+test('tap buffer keeps at most one flip and clears on a new run', () => {
+  const s = L.createState(960);
+  s.hazards.push({ id: 1, lane: 1, x: L.playerX(s), passed: false });
+  assert.equal(L.tap(s), 'queued');
+  assert.equal(L.tap(s), 'queued', 'a second tap does not stack a second flip');
+  assert.equal(s.flips, 0);
+  const fresh = L.createState(960);
+  assert.equal(fresh.pending, 0, 'a new run starts with nothing queued');
+});
+
 /* ---------- runner ---------- */
 
 let failed = 0;
