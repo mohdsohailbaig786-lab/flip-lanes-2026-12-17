@@ -577,6 +577,32 @@ test('bot survives through several mirror phases on 20 seeds (fair with phases o
   }
 });
 
+test('fairness: daily dates across a year are all passable by the bot', () => {
+  for (let day = 0; day < 365; day += 12) {
+    const key = new Date(Date.UTC(2026, 0, 1) + day * 86400000).toISOString().slice(0, 10);
+    const rng = L.seedRng(L.dailySeed(key));
+    const s = L.createState(960);
+    const px = L.playerX(s);
+    const arrivals = [];
+    const seen = new Set();
+    const steps = Math.round(90 / C.FIXED_STEP);
+    for (let i = 0; i < steps && s.status === 'playing'; i += 1) {
+      botFlip(s);
+      L.step(s, C.FIXED_STEP, rng);
+      for (const h of s.hazards) {
+        if (!seen.has(h.id) && h.x <= px + C.SIZE) {
+          seen.add(h.id);
+          arrivals.push(s.t);
+        }
+      }
+    }
+    assert.equal(s.status, 'playing', `bot died on daily run ${key} after ${s.passed} dodges`);
+    for (let i = 1; i < arrivals.length; i += 1) {
+      assert.ok(arrivals[i] - arrivals[i - 1] >= 0.5, `short gap on ${key}`);
+    }
+  }
+});
+
 /* ---------- runner ---------- */
 
 let failed = 0;
