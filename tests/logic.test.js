@@ -325,6 +325,37 @@ test('tap buffer keeps at most one flip and clears on a new run', () => {
   assert.equal(fresh.pending, 0, 'a new run starts with nothing queued');
 });
 
+test('near miss: a flip that leaves a hazard within 12 px adds one bonus, once', () => {
+  const close = L.createState(960);
+  close.hazards.push({ id: 1, lane: 0, x: L.playerX(close) + C.SIZE + 5, passed: false });
+  assert.equal(L.flip(close), true);
+  assert.equal(close.nearMisses, 1, 'gap of 5 px is a near miss');
+  assert.equal(L.scoreOf(close), 1, 'the bonus is in the score');
+  assert.equal(close.passed, 0, 'a near miss is not a dodge, so speed does not change');
+  L.flip(close);
+  assert.equal(close.nearMisses, 1, 'flipping back near the same hazard does not count again');
+
+  const far = L.createState(960);
+  far.hazards.push({ id: 2, lane: 0, x: L.playerX(far) + C.SIZE + 30, passed: false });
+  L.flip(far);
+  assert.equal(far.nearMisses, 0, 'a gap of 30 px is not a near miss');
+  assert.equal(L.scoreOf(far), 0);
+});
+
+test('near miss count equals the number of close flips on fixed positions', () => {
+  // Three hazards in lane 0 with fixed gaps: 4 px, 20 px and 9 px. Flip only at the close ones.
+  const s = L.createState(960);
+  const px = L.playerX(s);
+  s.hazards.push({ id: 1, lane: 0, x: px + C.SIZE + 4, passed: false });
+  s.hazards.push({ id: 2, lane: 0, x: px + C.SIZE + 20, passed: false });
+  s.hazards.push({ id: 3, lane: 0, x: px + C.SIZE + 9, passed: false });
+  L.flip(s);
+  assert.equal(s.nearMisses, 2, 'the 4 px and 9 px hazards are both close');
+  L.flip(s);
+  L.flip(s);
+  assert.equal(s.nearMisses, 2, 'the 20 px one was never close, so no extra bonus');
+});
+
 /* ---------- runner ---------- */
 
 let failed = 0;

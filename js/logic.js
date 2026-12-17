@@ -31,6 +31,7 @@
     GAP_FLOOR_SEC: 0.6,      // gaps never get shorter than this
     GAP_RANGE_SEC: 0.4,
     DANGER_SEC: 0.12,        // reaction window used by tests and the bot
+    NEAR_MISS_PX: 12,        // a flip that leaves a hazard this close to the player is a near miss (starting value, tuning guess)
     TAP_BUFFER_SEC: 0.12,    // an early tap into a blocked lane is kept this long (tuning guess, test 80 to 150 ms)
     FIXED_STEP: 1 / 60,      // fixed timestep for game logic
     MAX_FRAME_SEC: 0.25,     // frame time cap so a slow tab cannot explode the loop
@@ -97,16 +98,40 @@
       speed: CONFIG.BASE_SPEED,
       mirrors: 0,
       deathBy: null,
-      pending: 0              // seconds a queued tap is still kept (0 = nothing queued)
+      pending: 0,             // seconds a queued tap is still kept (0 = nothing queued)
+      nearMisses: 0           // close flips: each hazard counts once, adds 1 to the score
     };
+  }
+
+  /* Score = dodged hazards plus near misses. Speed still follows dodges only. */
+  function scoreOf(s) {
+    return s.passed + s.nearMisses;
+  }
+
+  /*
+   * Change lane. If a hazard in the lane being left is still ahead of the
+   * player but within NEAR_MISS_PX of the hit box, that is a near miss (once).
+   */
+  function switchLane(s) {
+    var px = playerX(s);
+    var i;
+    for (i = 0; i < s.hazards.length; i += 1) {
+      var h = s.hazards[i];
+      var gap = (h.x - px) - CONFIG.SIZE;
+      if (!h.passed && !h.near && h.lane === s.lane && gap >= 0 && gap < CONFIG.NEAR_MISS_PX) {
+        h.near = true;
+        s.nearMisses += 1;
+      }
+    }
+    s.lane = 1 - s.lane;
+    s.flips += 1;
   }
 
   function flip(s) {
     if (!s || s.status !== 'playing') {
       return false;
     }
-    s.lane = s.lane === 0 ? 1 : 0;
-    s.flips += 1;
+    switchLane(s);
     return true;
   }
 
@@ -177,8 +202,7 @@
     if (s.pending > 0) {
       // A kept tap flips as soon as the other lane is clear, before the collision check.
       if (!laneBlocked(s, 1 - s.lane)) {
-        s.lane = 1 - s.lane;
-        s.flips += 1;
+        switchLane(s);
         s.pending = 0;
       } else {
         s.pending = Math.max(0, s.pending - dt);
@@ -317,6 +341,7 @@
     createState: createState,
     flip: flip,
     tap: tap,
+    scoreOf: scoreOf,
     laneBlocked: laneBlocked,
     step: step,
     readJSON: readJSON,

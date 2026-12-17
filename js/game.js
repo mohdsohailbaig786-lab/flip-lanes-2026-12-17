@@ -103,6 +103,7 @@
     if (name === 'pass') { tone(880, 0.05, 'sine'); }
     if (name === 'death') { tone(220, 0.4, 'sawtooth', 40); }
     if (name === 'start') { tone(520, 0.12, 'triangle', 780); }
+    if (name === 'near') { tone(1320, 0.07, 'triangle', 1760); }
   }
 
   /* ---------- state ---------- */
@@ -198,11 +199,12 @@
     if (!state) {
       return;
     }
-    if (state.passed !== shownScore) {
-      shownScore = state.passed;
-      scoreEl.textContent = String(state.passed);
+    var score = L.scoreOf(state);
+    if (score !== shownScore) {
+      shownScore = score;
+      scoreEl.textContent = String(score);
     }
-    hudBest.textContent = 'Best ' + Math.max(bestScore, state.passed);
+    hudBest.textContent = 'Best ' + Math.max(bestScore, score);
   }
 
   /* ---------- run control ---------- */
@@ -218,6 +220,7 @@
     shake = 0;
     flash = 0;
     particles = [];
+    pops = [];
     playerY = laneY(state.lane);
     shownScore = -1;
     lastT = performance.now();
@@ -252,17 +255,29 @@
     if (mode !== 'playing' || !state) {
       return;
     }
+    var before = state.nearMisses;
     if (L.tap(state) === 'flip') {
       playSound('flip');
       burst(playerX(), laneY(state.lane) , state.lane === 0 ? 'cyan' : 'orange', settings.reducedMotion ? 3 : 8);
+      if (state.nearMisses > before) {
+        nearPop();
+      }
     }
+  }
+
+  /* Near-miss pop: a text cue (+1 CLOSE), not colour alone. Shorter with reduced motion. */
+  var pops = [];
+  function nearPop() {
+    playSound('near');
+    pops.push({ x: playerX(), y: laneY(state.lane), life: settings.reducedMotion ? 0.35 : 0.6 });
+    burst(playerX(), laneY(state.lane), state.lane === 0 ? 'cyan' : 'orange', settings.reducedMotion ? 4 : 12);
   }
 
   function onDeath() {
     mode = 'dying';
     deathT = 0;
     acc = 0;
-    lastScore = state.passed;
+    lastScore = L.scoreOf(state);
     var before = bestScore;
     bestScore = L.saveBest(storage, lastScore);
     newBest = lastScore > 0 && lastScore > before;
@@ -339,6 +354,13 @@
     }
     shake = Math.max(0, shake - dt);
     flash = Math.max(0, flash - dt * 3);
+    var k;
+    for (k = pops.length - 1; k >= 0; k -= 1) {
+      pops[k].life -= dt;
+      if (pops[k].life <= 0) {
+        pops.splice(k, 1);
+      }
+    }
   }
 
   /* ---------- rules step (fixed timestep) ---------- */
@@ -448,6 +470,26 @@
     ctx.restore();
   }
 
+  function drawPops() {
+    var i;
+    for (i = 0; i < pops.length; i += 1) {
+      var p = pops[i];
+      var age = 1 - p.life / (settings.reducedMotion ? 0.35 : 0.6);
+      var rise = settings.reducedMotion ? 0 : age * 26;
+      ctx.globalAlpha = Math.max(0, 1 - age);
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, C.SIZE * 0.9, 0, Math.PI * 2);   // ring: a shape, not colour alone
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = '800 16px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('+1 CLOSE', p.x, p.y - C.SIZE - 6 - rise);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function drawParticles() {
     var i;
     for (i = 0; i < particles.length; i += 1) {
@@ -482,6 +524,7 @@
       drawPlayer();
     }
     drawParticles();
+    drawPops();
     if (flash > 0) {
       ctx.globalAlpha = flash;
       ctx.fillStyle = '#fff';
