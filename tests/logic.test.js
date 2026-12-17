@@ -504,6 +504,44 @@ test('ghost setting defaults to on and survives a stored file without it', () =>
   assert.equal(L.normalizeSettings({ ghost: false }, false).ghost, false);
 });
 
+test('shield: one is earned every 10 dodges and only one can be held', () => {
+  const s = L.createState(960);
+  const px = L.playerX(s);
+  s.passed = 9;
+  s.hazards.push({ id: 1, lane: 1, x: px - C.SIZE - 5, passed: false });
+  L.step(s, C.FIXED_STEP, () => 0.99);
+  assert.equal(s.passed, 10);
+  assert.equal(s.shields, 1, 'the 10th dodge earns a shield');
+  s.passed = 19;
+  s.hazards.push({ id: 2, lane: 1, x: px - C.SIZE - 5, passed: false });
+  L.step(s, C.FIXED_STEP, () => 0.99);
+  assert.equal(s.passed, 20);
+  assert.equal(s.shields, 1, 'a second shield is not held on top of the first');
+});
+
+test('shield absorbs one hit, the hazard is removed, and the run goes on', () => {
+  const s = L.createState(960);
+  const px = L.playerX(s);
+  s.shields = 1;
+  s.hazards.push({ id: 3, lane: 0, x: px, passed: false });
+  const events = L.step(s, C.FIXED_STEP, () => 0.99);
+  assert.equal(s.status, 'playing', 'the shield stops the death');
+  assert.equal(s.shields, 0, 'the shield is used up');
+  assert.ok(events.includes('absorb'));
+  assert.equal(s.hazards.length, 0, 'the hazard that was hit is gone');
+  L.step(s, C.FIXED_STEP, () => 0.99);
+  assert.equal(s.status, 'playing', 'no second hit from the same hazard');
+});
+
+test('without a shield the same hit is a death', () => {
+  const s = L.createState(960);
+  const px = L.playerX(s);
+  s.hazards.push({ id: 4, lane: 0, x: px, passed: false });
+  const events = L.step(s, C.FIXED_STEP, () => 0.99);
+  assert.equal(s.status, 'dead');
+  assert.ok(events.includes('death'));
+});
+
 /* ---------- runner ---------- */
 
 let failed = 0;

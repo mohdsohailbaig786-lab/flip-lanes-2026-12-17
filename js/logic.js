@@ -41,7 +41,9 @@
     DAILY_KEY: 'flip-lanes.daily',
     GHOST_KEY: 'flip-lanes.ghost',
     GHOST_MAX_TAPS: 600,     // a saved ghost keeps at most this many taps (about 10 minutes of tapping)
-    GHOST_MAX_TICKS: 216000  // replay stops after an hour of game time, a safety limit
+    GHOST_MAX_TICKS: 216000, // replay stops after an hour of game time, a safety limit
+    SHIELD_EVERY: 10,        // one shield for every 10 dodges
+    MAX_SHIELDS: 1           // at most one shield is held at a time
   };
 
   function clamp(v, lo, hi) {
@@ -104,6 +106,7 @@
       deathBy: null,
       pending: 0,             // seconds a queued tap is still kept (0 = nothing queued)
       nearMisses: 0,          // close flips: each hazard counts once, adds 1 to the score
+      shields: 0,             // shields held (absorbs one hit each)
       ticks: 0,               // fixed steps taken so far (used to replay a run)
       taps: []                // tick number of every accepted tap (the ghost log)
     };
@@ -219,12 +222,26 @@
     var px = playerX(s);
     for (i = 0; i < s.hazards.length; i += 1) {
       var h = s.hazards[i];
+      if (h.spent) {
+        continue;
+      }
       if (!h.passed && h.x < px - CONFIG.SIZE) {
         h.passed = true;
         s.passed += 1;
         events.push('pass');
+        if (s.passed % CONFIG.SHIELD_EVERY === 0 && s.shields < CONFIG.MAX_SHIELDS) {
+          s.shields += 1;
+          events.push('shield');
+        }
       }
       if (h.lane === s.lane && Math.abs(h.x - px) < CONFIG.SIZE) {
+        if (s.shields > 0) {
+          // The shield absorbs this one hit: the hazard is removed and the run goes on.
+          s.shields -= 1;
+          h.spent = true;
+          events.push('absorb');
+          continue;
+        }
         s.status = 'dead';
         s.deathBy = h.id;
         events.push('death');
@@ -232,7 +249,7 @@
       }
     }
     s.hazards = s.hazards.filter(function (hz) {
-      return hz.x > -CONFIG.SIZE * 2;
+      return !hz.spent && hz.x > -CONFIG.SIZE * 2;
     });
     return events;
   }

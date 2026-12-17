@@ -104,6 +104,8 @@
     if (name === 'death') { tone(220, 0.4, 'sawtooth', 40); }
     if (name === 'start') { tone(520, 0.12, 'triangle', 780); }
     if (name === 'near') { tone(1320, 0.07, 'triangle', 1760); }
+    if (name === 'shield') { tone(660, 0.09, 'sine', 990); }
+    if (name === 'absorb') { tone(220, 0.12, 'square', 140); }
   }
 
   /* ---------- state ---------- */
@@ -211,7 +213,7 @@
       shownScore = score;
       scoreEl.textContent = String(score);
     }
-    hudBest.textContent = 'Best ' + Math.max(bestScore, score);
+    hudBest.textContent = 'Best ' + Math.max(bestScore, score) + (state.shields > 0 ? '  |  Shield ready' : '');
   }
 
   /* ---------- run control ---------- */
@@ -288,11 +290,15 @@
     }
   }
 
-  /* Near-miss pop: a text cue (+1 CLOSE), not colour alone. Shorter with reduced motion. */
+  /* Text pops: a word and a ring (shape, not colour alone). Shorter with reduced motion. */
   var pops = [];
+  function popText(text, rise, colour) {
+    pops.push({ x: playerX(), y: laneY(state.lane), text: text, rise: rise, colour: colour,
+      life: settings.reducedMotion ? 0.35 : 0.6 });
+  }
   function nearPop() {
     playSound('near');
-    pops.push({ x: playerX(), y: laneY(state.lane), life: settings.reducedMotion ? 0.35 : 0.6 });
+    popText('+1 CLOSE', C.SIZE + 6, '#fff');
     burst(playerX(), laneY(state.lane), state.lane === 0 ? 'cyan' : 'orange', settings.reducedMotion ? 4 : 12);
   }
 
@@ -407,6 +413,13 @@
     for (i = 0; i < events.length; i += 1) {
       if (events[i] === 'pass') {
         playSound('pass');
+      } else if (events[i] === 'shield') {
+        playSound('shield');
+        popText('SHIELD READY', C.SIZE * 2.4, '#fff');
+      } else if (events[i] === 'absorb') {
+        playSound('absorb');
+        burst(playerX(), laneY(state.lane), 'orange', settings.reducedMotion ? 4 : 12);
+        popText('BLOCKED', C.SIZE * 2.4, '#fff');
       }
     }
     if (state.status === 'dead') {
@@ -492,6 +505,20 @@
     ctx.restore();
   }
 
+  /* Shield: a solid ring around the player (a shape, so it is not colour alone). */
+  function drawShield() {
+    if (!state || state.shields < 1) {
+      return;
+    }
+    ctx.save();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(playerX(), playerY, C.SIZE + 8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function drawPlayer() {
     var x = playerX();
     var y = playerY;
@@ -535,7 +562,7 @@
       ctx.fillStyle = '#fff';
       ctx.font = '800 16px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('+1 CLOSE', p.x, p.y - C.SIZE - 6 - rise);
+      ctx.fillText(p.text, p.x, p.y - p.rise - rise);
     }
     ctx.globalAlpha = 1;
   }
@@ -573,6 +600,7 @@
       }
       drawGhost();
       drawPlayer();
+      drawShield();
     }
     drawParticles();
     drawPops();
